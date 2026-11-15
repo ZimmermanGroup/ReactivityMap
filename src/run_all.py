@@ -3,6 +3,15 @@ import os
 
 for i in [0, 1, 3, 7, 8]: 
     print("Running for target core:", i)
+    # For revision, removing one high-reactivity source core
+    # remaining_cores = [j for j in [0, 1, 3, 7, 8] if j != i]
+    # for j in remaining_cores:
+        # os.system(f" python src/second_selection.py --target_core {i} --model rmap --source_core_to_remove {j} --n1_strategy rmap_cv --n1 6 --n2_strategy cv --n_test 0 --n_bootstrap 1")
+        # os.system(f" python src/second_selection.py --target_core {i} --model baseline --source_core_to_remove {j} --n1_strategy rmap_cv --n1 6 --n_test 0 --n_bootstrap 1")
+
+    os.system(f"python src/second_selection.py --target_core {i} --model simcore --n1_strategy rmap_cv --n1 6")
+
+
     # For Figure 6
     # os.system(f"python src/second_selection.py --target_core {i} --model rmap --n1_strategy rmap_cv --n1 6 --n2_strategy cv --lp_epsilon 0.001")
     # os.system(f"python src/second_selection.py --target_core {i} --model rmap --n1_strategy rmap_cv --n1 6 --n2_strategy cv --lp_epsilon 0")

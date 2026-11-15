@@ -16,10 +16,10 @@ warnings.filterwarnings("ignore", category=UserWarning)
 
 
 class FirstBatchSelector:
-    def __init__(self, target_core_ind, aggregation="median", exclude_zeros=True):
+    def __init__(self, target_core_ind, aggregation="median", exclude_zeros=True, random_state=0):
         self.target_core_ind = target_core_ind
         self.dataset = SuzukiDataset(exclude_zero_from_median=exclude_zeros, aggregation=aggregation)
-        np.random.seed(42)
+        np.random.seed(42+random_state)
         self.test_bb_inds = np.sort(
             np.random.choice(
                 np.arange(self.dataset.yield_array.shape[1]),
@@ -37,10 +37,10 @@ class FirstBatchSelector:
             test_bb_inds=self.test_bb_inds,
             dataset=self.dataset,
         )
-        (
-            self.rfc_selected_dict,
-            self.rfc_inspection_dict,
-        ) = self.rfc_uncertainty_selection()  # Avoiding running this twice
+        # (
+        #     self.rfc_selected_dict,
+        #     self.rfc_inspection_dict,
+        # ) = self.rfc_uncertainty_selection()  # Avoiding running this twice
 
         if not os.path.exists("figures"):
             os.mkdir("figures")
@@ -132,7 +132,7 @@ class FirstBatchSelector:
             )
         elif threshold=="cv" : # including a leave-one-core-out CV
             rmap_selected_inds = self._rmap_leave_one_core_out_CV(n_select=6)
-            print(len(rmap_selected_inds))
+            # print(len(rmap_selected_inds))
 
         return rmap_selected_inds
 
@@ -146,7 +146,7 @@ class FirstBatchSelector:
             if len(self.rmap.select_first_batch(n_select=n_select, similarity_threshold=thresh)) < n_select:
                 thresholds_to_choose_from.remove(thresh)
         average_yield_class_difference = np.zeros((len(source_cores), len(thresholds_to_choose_from)))
-        print("Thresholds that return 6 BBs for the target core:", thresholds_to_choose_from)
+        # print("Thresholds that return 6 BBs for the target core:", thresholds_to_choose_from)
         for j, validation_core in enumerate(source_cores):
             inner_rmap = ReactivityMap(
                 source_core_inds=[x for x in source_cores if x!= validation_core],
@@ -165,7 +165,6 @@ class FirstBatchSelector:
         self.selected_pilot_threshold = selected_pilot_threshold
         return self.rmap.select_first_batch(n_select=n_select, similarity_threshold=selected_pilot_threshold) # collected_pilot_inds[thresholds.index(selected_pilot_threshold)]
         
-
     def modularity_selection(self):
         """Returns indices of SIX BBs selected using network clustering by modularity through networkx."""
         bootstrap_similarity_matrix = self.rmap.get_similarity_matrix()
@@ -184,7 +183,7 @@ class FirstBatchSelector:
         )
         return mod_selected_inds
 
-    def kmeans_selection(self):
+    def kmeans_selection(self, track_num=False):
         """Conducts kmeans clustering with the descriptor array 20 times."""
         BB_desc = self.rmap.dataset.X_desc[self.target_core_ind, :, :][
             self.train_bb_inds, :
@@ -192,6 +191,8 @@ class FirstBatchSelector:
         kmeans_selected_avg_reactivities = {
             "Average reactivity class of selected BBs": []
         }
+        if track_num :
+            kmeans_selected_avg_reactivities["Number of positive BBs"] = []
         for x in range(20):
             kmeans_dist = KMeans(n_clusters=6, random_state=42 + x).fit_transform(
                 BB_desc
@@ -207,6 +208,10 @@ class FirstBatchSelector:
                     ],
                 )
             )
+            if track_num:
+                kmeans_selected_avg_reactivities["Number of positive BBs"].append(np.sum(self.rmap.dataset.reactivity_array[self.target_core_ind][
+                    self.train_bb_inds
+                ][kmeans_selected_inds] > 0))
         return kmeans_selected_avg_reactivities
 
     def rfc_uncertainty_selection(self):
@@ -323,6 +328,9 @@ class FirstBatchSelector:
                     color=color_dict[k],
                     label=k,
                 )  # linestyle='--',
+                print(k, np.mean(v["Average reactivity class of selected BBs"]))
+                print(v["Average reactivity class of selected BBs"])
+                print()
         previous_avg_vals = []  # To prevent overlap between vertical lines
         for k, v in inds_to_plot.items():
             avg_reactivity = self._get_average_reactivity(
@@ -331,7 +339,7 @@ class FirstBatchSelector:
                     self.train_bb_inds
                 ],
             )
-            # print(k, avg_reactivity)
+            print(k, avg_reactivity)
             if avg_reactivity in previous_avg_vals:
                 avg_reactivity += 0.05
             if avg_reactivity == 2:
@@ -450,11 +458,20 @@ if __name__ == "__main__":
         cores = [3, 7, 10]
         strategies = ["rmap_cv", "modularity", "rfc", "kmeans"] # "rmap"
         fignum = "FigureSXR"
+    elif context == "low": # for low-yielding cores
+        cores = [2,4,5,6,11]
+        strategies = ["rmap_cv", "modularity", "rfc", "kmeans"] # "rmap"
+        fignum = "FigureSXXR"
+    elif context == "compare": #### PLEASE COMMENT OUT LINES 40~43 if this will be run. ####
+        cores = list(np.arange(13))
+        strategies = ["rmap_cv", "kmeans"]
+        fignum = "FigureSXXR"
     else:
-        raise ValueError("Entered value must be either main or si.")
+        raise ValueError("Entered value must be either main, si, agg or low.")
 
     for core in cores:
-        if context != "agg":
+        print(core)
+        if context not in ["agg", "compare"]:
             first_selection = FirstBatchSelector(core)
             first_selection.plot_avg_reactivity(
                 strategies, f"{fignum}_first_selection_core_{core+1}"
@@ -463,10 +480,46 @@ if __name__ == "__main__":
                 first_selection.plot_overall_reactivity_vs_avg_entropy(
                     f"FigureS20R_uncertainty_vs_reactivity_{core+1}"
                 )
+        elif context == "compare":
+            comparison_matrix_sum = np.zeros((2, 2))
+            for i in range(20):
+                first_selection = FirstBatchSelector(core, random_state=i)
+                kmeans_selection = first_selection.kmeans_selection(track_num=True)
+                rnet_selection = first_selection.rmap_selection(threshold="cv")
+                if core in [0, 1, 3, 7, 8]:
+                    print(rnet_selection)
+
+                reactivity_array = first_selection.rmap.dataset.reactivity_array[first_selection.target_core_ind][
+                                        first_selection.train_bb_inds
+                                    ]
+                rnet_avg_reactivity = first_selection._get_average_reactivity(
+                    rnet_selection,
+                    reactivity_array,
+                )
+                rnet_positive_count = np.sum(
+                    reactivity_array[rnet_selection] > 0
+                )
+                if rnet_avg_reactivity >= 5/12:
+                    row = 0
+                else :
+                    row =1
+                kmeans_sum = np.array(kmeans_selection["Average reactivity class of selected BBs"])
+                assert len(kmeans_sum) == 20
+                comparison_matrix_sum[row, 0] += np.sum(kmeans_sum >= 5/12)
+                comparison_matrix_sum[row, 1] += np.sum(kmeans_sum < 5/12)    
+            print(comparison_matrix_sum)
+            if not os.path.exists("figures/eval_first/heatmaps"):
+                os.mkdir("figures/eval_first/heatmaps")
+            fig, ax = plt.subplots(figsize=(1, 1))
+            sns.heatmap(comparison_matrix_sum, annot=True, fmt=".0f", cmap="viridis", annot_kws={"fontsize": 7, "fontfamily": "Arial"}, cbar=False, ax=ax)
+            ax.set_xticklabels([" ", " "])
+            ax.set_yticklabels([" ", " "])
+            plt.savefig("figures/eval_first/heatmaps/FigureSXXR_comparison_core_{}.svg".format(core+1), dpi=300, format="svg")
+
         else :
             for agg in ["median", "average", "maximum"]:
                 first_selection = FirstBatchSelector(core, aggregation=agg, exclude_zeros=False)
                 first_selection.plot_avg_reactivity(
                     strategies, f"{fignum}_{agg.upper()}_first_selection_core_{core+1}"
                 )
-
+        print()

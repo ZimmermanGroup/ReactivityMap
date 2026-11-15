@@ -39,6 +39,12 @@ def parse_args():
         help="Which target core to evaluate.",
     )
     parser.add_argument(
+        "--source_core_to_remove",
+        type=int,
+        default=None,
+        help="Which source core to remove from the training dataset. If None, all source cores are used."
+    )
+    parser.add_argument(
         "--n1",
         default=6,
         type=int,
@@ -85,7 +91,7 @@ def parse_args():
     )
     parser.add_argument(
         "--model",
-        choices=["rmap", "rfc_combined", "rfc_target", "gcn", "baseline", "knn", "svm"],
+        choices=["rmap", "rfc_combined", "rfc_target", "gcn", "baseline", "knn", "svm", "simcore"],
         help="Which algorithm to use.",
     )
     parser.add_argument(
@@ -166,6 +172,8 @@ class Evaluator:
                 self.result_filename += f"_eps{self.parser.lp_epsilon}"
         if self.parser.include_zero_from_median :
             self.result_filename += f"_includeZero_{self.parser.aggregation}"
+        if self.parser.source_core_to_remove is not None :
+            self.result_filename += f"_remove{self.parser.source_core_to_remove}"
                 
         self.result_filename += ".joblib"
         self._mkdir("saved_results")
@@ -174,7 +182,7 @@ class Evaluator:
 
         self.target_core_ind = self.parser.target_core
         self.source_core_inds = [
-            i for i in range(len(self.dataset.core_smiles)) if i != self.target_core_ind
+            i for i in range(len(self.dataset.core_smiles)) if i != self.target_core_ind and i != self.parser.source_core_to_remove
         ]
         # Defining the positive class that we should find for different target cores.
         if self.target_core_ind in [0, 1, 3, 7, 8]:
@@ -328,6 +336,17 @@ class Evaluator:
                     source_array_tuple,
                     target_array_tuple,
                 )
+            elif self.parser.model == "simcore":
+                (
+                    all_proba,
+                    all_remaining_inds,
+                    all_num_desired_in_first_batch,
+                ) = self.evaluate_similar_core(
+                    train_bb_inds,
+                    test_bb_inds,
+                    source_array_tuple,
+                    target_array_tuple,
+                )
 
             for j, (proba, remaining_inds, desired) in enumerate(
                 zip(all_proba, all_remaining_inds, all_num_desired_in_first_batch)
@@ -411,7 +430,7 @@ class Evaluator:
         """
         if self.parser.n1_strategy in ["rmap", "rmap_cv", "modularity"]:
             rmap = ReactivityMap(
-                source_core_inds=None,
+                source_core_inds=self.source_core_inds, #None,
                 target_core_ind=self.target_core_ind,
                 test_bb_inds=test_bb_inds,
                 dataset=self.dataset,
@@ -603,6 +622,8 @@ class Evaluator:
         """
         if self.parser.subgraph:
             source_cores = [x for x in [0, 1, 3, 7, 8] if x != self.target_core_ind]
+        elif self.parser.source_core_to_remove is not None:
+            source_cores = self.source_core_inds
         else:
             source_cores = None
         rmap = ReactivityMap(
@@ -1124,9 +1145,13 @@ class Evaluator:
         X_train = self._unroll_arrays_for_rf(
             None, source_array_tuple[0][:, train_bb_inds, :]
         )
+        print(X_train[:5][:, 10:])
+        print([self.dataset.bb_smiles[train_bb_inds]])
         y_train = self._unroll_arrays_for_rf(
             None, source_array_tuple[1][:, train_bb_inds]
         )
+        print(y_train[:10])
+        print()
         rmap = ReactivityMap(
             None, self.target_core_ind, test_bb_inds, self.dataset, mask=None
         )
@@ -1168,6 +1193,7 @@ class Evaluator:
             #############################################################################
             # print(y_target)
             # print([self.dataset.bb_smiles[train_bb_inds[x]] for x in rfc_selected_inds])
+            # print(X_target)
 
             all_remaining_inds.append(rfc_remaining_inds)
             all_num_desired_in_first_batch.append(
@@ -1216,11 +1242,13 @@ class Evaluator:
             )
             _ = rmap.get_similarity_matrix()
             all_selected_inds = self.select_first_batch(train_bb_inds, test_bb_inds)
-        # if self.parser.n1_strategy == "rmap":
-        #     _ = rmap.get_similarity_matrix()
-        #     all_selected_inds = self.select_first_batch(train_bb_inds, test_bb_inds)
-            # print(all_selected_inds)
-        # Getting the highest average-yielding building blocks
+        elif self.parser.n1_strategy == "desc_cluster":
+            X_bb_train = target_array_tuple[0][train_bb_inds][
+                :, self.dataset.core_descriptors.shape[1] :
+            ]
+            all_selected_inds = self.select_first_batch(
+                train_bb_inds, test_bb_inds, X_train=X_bb_train
+            )
         elif self.parser.n1_strategy == "greedy":
             training_yield_array = source_array_tuple[2][:, train_bb_inds]
             all_selected_inds = [
@@ -1244,6 +1272,50 @@ class Evaluator:
         ]
 
         return all_baseline_proba, all_remaining_inds, all_num_desired_in_first_batch
+
+    def evaluate_similar_core(
+            self, train_bb_inds, test_bb_inds, source_array_tuple, target_array_tuple
+    ):
+        """ The procedure for this strategy is as follows:
+         1) Select pilot BBs
+         2) Compare the reactivity of the pilot BBs with the source cores and select the most similar core
+         3) Rank the remaining BBs based on the yield with the most similar core.
+         """
+        if self.parser.subgraph:
+            source_cores = [x for x in [0, 1, 3, 7, 8] if x != self.target_core_ind]
+        elif self.parser.source_core_to_remove is not None:
+            source_cores = self.source_core_inds
+        else:
+            source_cores = None
+        rmap = ReactivityMap(
+            source_cores, self.target_core_ind, test_bb_inds, self.dataset, mask=None
+        )
+        _ = rmap.get_similarity_matrix(tanimoto=self.parser.tanimoto)
+        all_selected_inds = self.select_first_batch(train_bb_inds, test_bb_inds)
+        all_simcore_proba = []
+        all_remaining_inds = []
+        all_num_desired_in_first_batch = []
+        for rmap_selected_inds in all_selected_inds:
+            rmap_remaining_inds = [
+                x for x in range(len(train_bb_inds)) if (x not in rmap_selected_inds)
+            ]  # Indices within the train_bb_inds
+            all_num_desired_in_first_batch.append(
+                sum(
+                    rmap.target_reactivity_array[rmap_selected_inds]
+                    >= self.desired_class
+                )
+            )
+            reactivity_of_pilotBBs_with_source_cores = rmap.source_reactivity_array[:, rmap_selected_inds]
+            sims = []
+            for row in reactivity_of_pilotBBs_with_source_cores:
+                sims.append(self._compute_reactivity_similarity(row, rmap.target_reactivity_array[rmap_selected_inds]))
+            most_sim_core = np.where(np.array(sims) == np.max(sims))[0]
+            avg_yields = np.mean(rmap.source_yield_array[most_sim_core, :], axis=0)/100
+            all_simcore_proba.append(avg_yields[rmap_remaining_inds])
+            all_remaining_inds.append(rmap_remaining_inds)
+
+        return all_simcore_proba, all_remaining_inds, all_num_desired_in_first_batch
+
 
     @staticmethod
     def _unroll_arrays_for_rf(mask, array):

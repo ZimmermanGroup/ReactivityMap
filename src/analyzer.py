@@ -636,7 +636,26 @@ if __name__ == "__main__":
     # }
     # main(target_cores_to_draw_together, filenames_to_compare, evaluation_names, "Figure6B_r1", colordict=colordict, consider_middle_only="together") # Also leads to S30
     ########################################################################
-
+    
+    #### Figures 6B v2 ########################
+    filenames_to_compare = [
+        "rmap_cv_6_baseline.joblib",
+        "rmap_cv_6_simcore.joblib",
+        "rmap_cv_6_rmap_cv.joblib"
+    ]
+    evaluation_names = [
+        "Baseline",
+        "Similar core",
+        "LP",
+    ] # For the main text
+    colors = sns.color_palette("colorblind", 8)
+    colordict = {
+        "LP":colors[1],
+        "Similar core":colors[0],
+        "Baseline":colors[-1]
+    }
+    main(target_cores_to_draw_together, filenames_to_compare, evaluation_names, "Figure6B_similar_core", colordict=colordict, consider_middle_only="together")
+    ######################
         
     ######################### Figure S21 ########################
     # filenames_to_compare = [
